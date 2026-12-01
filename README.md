@@ -115,7 +115,7 @@ artifact 部署记录使用模板标识 `artifact`（不走内置模板白名单
 ```bash
 gofmt -l . && go vet ./... && go test -timeout 200s ./...
 make build && make dist
-tar -tzf dist/app-deploy-0.4.2.tar.gz | head -1   # info.json
+tar -tzf dist/app-deploy-0.4.3.tar.gz | head -1   # info.json
 
 # 真 docker E2E（默认跳过；开启后缺 docker 会失败而不是跳过）
 make e2e
@@ -141,7 +141,7 @@ E2E 覆盖：`templates` 返回 9 个模板 → `deploy nginx-static` 后容器 
 - **行为准则**：[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
 - **兼容性**：`protocol: kore.plugin.v1` · `requires_kore: >=0.1.0 <0.2.0` · `lifecycle: lazy` · 深度等级 `production`。
 - **验证方式**：本地 `make check` 优先（GitHub CI 只手动触发，Gitea CI 按版本 tag 触发；发布前 `make dist` 连跑两次核对 sha 一致）。
-- **发布产物**：`make dist` → `dist/app-deploy-0.4.2.tar.gz` + `.sha256`（位级可复现，连跑两次 sha 相同）。
+- **发布产物**：`make dist` → `dist/app-deploy-0.4.3.tar.gz` + `.sha256`（位级可复现，连跑两次 sha 相同）。
 - **相关仓库**：[索引 kore-plugins](https://github.com/kore-pl/kore-plugins) · [协议文档](https://github.com/kore-pl/kore/blob/main/docs/PLUGIN-PROTOCOL.md) · [SDK 指南](https://github.com/kore-pl/kore/blob/main/docs/PLUGIN-SDK.md)
 
 <!-- oss:end -->
