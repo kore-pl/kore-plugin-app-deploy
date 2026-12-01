@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.3 (2026-12-01)
+
+### 修复（错误契约）
+
+- **解压 ENOSPC 错归码**：`extractInto` 此前把所有解压错误统一映射 `E_INVALID`，把「宿主磁盘满」误报成「调用方包非法」，运维按文案排查会走错方向。改为 `errors.Is(err, syscall.ENOSPC)` → `E_INTERNAL` +「磁盘空间不足（ENOSPC）：<errno 原文>；请清理磁盘空间后重试（检查 KORE_APP_DEPLOY_ROOT 或 KORE_PLUGIN_DATA 所在分区）」；坏包 / 路径穿越 / 条目护栏等其它解压失败仍回 `E_INVALID`，文案原样透传
+- **真实故障断言随契约修正**：`tests/fault/real_disk_test.go` 的 64 KiB tmpfs 真实内核 ENOSPC 用例由断言 `E_INVALID` 改为 `E_INTERNAL`，并新增「磁盘空间不足」「清理磁盘空间」「KORE_APP_DEPLOY_ROOT」与 errno 原文断言；无半成品 / 无暂存残留断言保持。`tests/boundary/mount_helper_test.go` 的真实 tmpfs 写满用例同步收紧同一契约
+- test: 包内新增 `TestExtractErrorMapsENOSPCToInternal`（多级 wrap 的 ENOSPC → `E_INTERNAL`；非 ENOSPC 原样 `E_INVALID`），`TestUploadRejectsBadArchiveAndMissingContent` 补错误码断言
+- 版本 bump 原因：运行时错误码与文案变更，dist sha 变化；同一 `id@version` 只允许一个 sha（RELEASE §1），按 patch 递增
+
 ## 0.4.2 (2026-11-26)
 
 ### 修复（文案 / 易用性）

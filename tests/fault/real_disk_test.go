@@ -3,6 +3,12 @@
 // 真实 ENOSPC 用例：app-deploy 的包落盘路径（upload → 解压到数据根）是插件真实的
 // 文件写入面。本用例在一个 64 KiB tmpfs 上执行该路径，由内核返回真实 ENOSPC。
 //
+// 契约修正（0.4.3）：0.4.2 及以前 extractInto 把所有解压错误统一映射 E_INVALID，
+// 本用例当时断言 E_INVALID 是**记录缺陷**、不是契约——磁盘满是宿主资源耗尽，不是
+// 调用方包非法。0.4.3 起 ENOSPC → E_INTERNAL +「磁盘空间不足」+ 可操作提示，本用例
+// 断言同步收紧（保留 errno 原文与无半成品两条硬证据，并新增文案/建议片段），不是
+// 放宽验收。
+//
 // 挂 64 KiB tmpfs 需要 CAP_SYS_ADMIN，因此父用例用 `unshare -rm` 复跑本测试二进制、
 // 只执行子用例；父进程只做环境探测与结论转述，子进程里的断言全是硬失败（不 skip），
 // 避免「子进程 skip、父进程 exit 0」的假通过。
@@ -37,8 +43,8 @@ const (
 )
 
 // TestRealENOSPCReadableFailure 真实 ENOSPC：64 KiB tmpfs 上，app-deploy.upload 的
-// 解压落盘必须返回可读失败（含内核 errno 原文 no space left on device），且不留下
-// 半成品应用目录或 .staging-* 暂存目录。
+// 解压落盘必须返回可读失败（E_INTERNAL +「磁盘空间不足」+ 建议，含内核 errno 原文
+// no space left on device），且不留下半成品应用目录或 .staging-* 暂存目录。
 func TestRealENOSPCReadableFailure(t *testing.T) {
 	requireRealFault(t)
 	if dir := os.Getenv(realENOSPCChildDirEnv); dir != "" {
@@ -120,6 +126,7 @@ func requireRealENOSPCUpload(t *testing.T, root string) {
 
 	// 证据 2：生产落盘路径。128 KiB 包条目解压到 64 KiB tmpfs 触发内核 ENOSPC，
 	// 错误必须可读且保留 errno 原文；不能返回结果体（静默成功）。
+	// 契约（0.4.3）：ENOSPC 归 E_INTERNAL +「磁盘空间不足」+ 可操作提示。
 	stateDir := t.TempDir()
 	rt := apop.NewRuntime(apop.Options{
 		Root:      root,
@@ -137,11 +144,19 @@ func requireRealENOSPCUpload(t *testing.T, root string) {
 	if result != nil {
 		t.Fatalf("失败时不得返回结果体：%s", result)
 	}
-	if !strings.Contains(perr.Message, "no space left on device") {
-		t.Fatalf("错误信息 %q 未含内核 errno 原文 no space left on device", perr.Message)
+	if perr.Code != "E_INTERNAL" {
+		t.Fatalf("错误码 = %q，期望 E_INTERNAL（ENOSPC 属宿主资源耗尽，不是调用方输入错误），message=%q", perr.Code, perr.Message)
 	}
-	if perr.Code != "E_INVALID" {
-		t.Fatalf("错误码 = %q，期望 E_INVALID（当前解压错误映射），message=%q", perr.Code, perr.Message)
+	// 文案必须同时给出：内核 errno 原文（证据）、故障类别、可操作建议、可定位的数据根。
+	for _, want := range []string{
+		"no space left on device",
+		"磁盘空间不足",
+		"清理磁盘空间",
+		"KORE_APP_DEPLOY_ROOT",
+	} {
+		if !strings.Contains(perr.Message, want) {
+			t.Fatalf("错误信息 %q 未含 %q", perr.Message, want)
+		}
 	}
 
 	// 证据 3：无半成品——目标应用目录未创建，暂存目录已清理。
@@ -159,6 +174,7 @@ func requireRealENOSPCUpload(t *testing.T, root string) {
 	}
 
 	t.Logf("真实 ENOSPC 证据：tmpfs 容量 %d 字节；控制组 %d KiB 写入 → ENOSPC；"+
-		"app-deploy.upload 返回 %s（%q）；应用目录未创建、暂存残留 0 项",
+		"app-deploy.upload 返回 %s（%q）；应用目录未创建、暂存残留 0 项；"+
+		"契约=E_INTERNAL+磁盘空间不足+清理建议",
 		totalBytes, realENOSPCFloodKiB, perr.Code, perr.Message)
 }

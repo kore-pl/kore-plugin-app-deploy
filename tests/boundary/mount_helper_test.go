@@ -197,7 +197,9 @@ func TestUploadFileSizeLimitExhausted(t *testing.T) {
 }
 
 // TestUploadTmpfsFull 资源耗尽②：数据根是容量很小的真实 tmpfs，解压写满后
-// 必须回结构化错误（ENOSPC），不能假装成功。
+// 必须回结构化错误（ENOSPC → E_INTERNAL +「磁盘空间不足」+ 可操作提示），不能
+// 假装成功。0.4.3 契约修正前统一映射 E_INVALID，属把宿主资源耗尽误报成调用方
+// 输入错误，此处断言随之收紧（保留 errno 原文，新增文案/建议片段）。
 func TestUploadTmpfsFull(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "root")
@@ -207,11 +209,14 @@ func TestUploadTmpfsFull(t *testing.T) {
 	state := filepath.Join(dir, "state")
 
 	code, message := runHelper(t, helperModeTmpfs, true, root, state, helperSizeEnv+"=1048576")
-	if code != "E_INVALID" {
-		t.Fatalf("tmpfs 写满后错误码=%q，期望 E_INVALID（message=%q）", code, message)
+	if code != "E_INTERNAL" {
+		t.Fatalf("tmpfs 写满后错误码=%q，期望 E_INTERNAL（message=%q）", code, message)
 	}
 	if !strings.Contains(message, "no space left on device") {
 		t.Fatalf("错误信息未指向 ENOSPC: %q", message)
+	}
+	if !strings.Contains(message, "磁盘空间不足") || !strings.Contains(message, "清理磁盘空间") {
+		t.Fatalf("错误信息缺故障类别/可操作提示: %q", message)
 	}
 }
 

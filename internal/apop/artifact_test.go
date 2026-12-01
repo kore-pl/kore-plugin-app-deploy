@@ -8,10 +8,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+
+	"github.com/pengtang1024/kore/pkg/pluginapi"
 )
 
 // buildZip 用给定条目构造 zip（name→内容）；目录条目以 / 结尾。
@@ -134,17 +138,63 @@ func TestUploadZipAndTarTraversalRejected(t *testing.T) {
 	}
 }
 
-// TestUploadRejectsBadArchiveAndMissingContent 坏包与缺包。
+// TestUploadRejectsBadArchiveAndMissingContent 非法归档仍归 E_INVALID（调用方输入错误）。
 func TestUploadRejectsBadArchiveAndMissingContent(t *testing.T) {
 	runtime := newArtifactRuntime(t)
-	if _, perr := runtime.callUpload(json.RawMessage(`{"name":"a","format":"zip","content_base64":""}`)); perr == nil {
-		t.Fatal("缺 content_base64 应拒绝")
+	cases := []struct {
+		name   string
+		params json.RawMessage
+	}{
+		{"缺 content_base64", json.RawMessage(`{"name":"a","format":"zip","content_base64":""}`)},
+		{"坏 tar.gz", uploadParams("a", ArtifactFormatTarGz, []byte("not a gzip"))},
+		{"坏 zip", uploadParams("a", ArtifactFormatZip, []byte("not a zip"))},
 	}
-	if _, perr := runtime.callUpload(uploadParams("a", ArtifactFormatTarGz, []byte("not a gzip"))); perr == nil {
-		t.Fatal("坏包应拒绝")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			result, perr := runtime.callUpload(tc.params)
+			if perr == nil {
+				t.Fatalf("%s 应被拒绝（结果=%s）", tc.name, result)
+			}
+			if result != nil {
+				t.Fatalf("%s 失败时不应带结果体：%s", tc.name, result)
+			}
+			if perr.Code != pluginapi.E_INVALID {
+				t.Fatalf("%s 错误码=%q，期望 E_INVALID（message=%q）", tc.name, perr.Code, perr.Message)
+			}
+			if strings.TrimSpace(perr.Message) == "" {
+				t.Fatalf("%s 错误信息为空，不可读", tc.name)
+			}
+		})
 	}
-	if _, perr := runtime.callUpload(uploadParams("a", ArtifactFormatZip, []byte("not a zip"))); perr == nil {
-		t.Fatal("坏 zip 应拒绝")
+}
+
+// TestExtractErrorMapsENOSPCToInternal 锁定解压落盘错误映射（0.4.3 契约修正）：
+// ENOSPC 是宿主磁盘资源耗尽，不是调用方输入错误 → E_INTERNAL +「磁盘空间不足」+
+// 可操作提示，并保留内核 errno 原文；其余解压错误仍是 E_INVALID（文案原样透传）。
+func TestExtractErrorMapsENOSPCToInternal(t *testing.T) {
+	pathErr := &os.PathError{Op: "write", Path: "/data/apps/.staging-x/big.bin", Err: syscall.ENOSPC}
+	// 生产路径的错误会被 writeEntry / os 层再包一层：多级 wrap 证明 errors.Is 仍能命中。
+	wrapped := fmt.Errorf("写入解压条目: %w", fmt.Errorf("writeEntry: %w", pathErr))
+	perr := extractError(wrapped)
+	if perr.Code != pluginapi.E_INTERNAL {
+		t.Fatalf("ENOSPC 错误码=%q，期望 E_INTERNAL（message=%q）", perr.Code, perr.Message)
+	}
+	for _, want := range []string{
+		"磁盘空间不足", "ENOSPC", "no space left on device",
+		"清理磁盘空间", "KORE_APP_DEPLOY_ROOT", "KORE_PLUGIN_DATA",
+	} {
+		if !strings.Contains(perr.Message, want) {
+			t.Fatalf("ENOSPC 错误信息 %q 未含 %q", perr.Message, want)
+		}
+	}
+
+	other := errors.New("坏包（zip 解析失败）: zip: not a valid zip file")
+	perr = extractError(other)
+	if perr.Code != pluginapi.E_INVALID {
+		t.Fatalf("非 ENOSPC 解压错误码=%q，期望 E_INVALID（message=%q）", perr.Code, perr.Message)
+	}
+	if perr.Message != other.Error() {
+		t.Fatalf("E_INVALID 文案应原样透传：got %q want %q", perr.Message, other.Error())
 	}
 }
 

@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/pengtang1024/kore/pkg/pluginapi"
@@ -461,6 +462,23 @@ func writeEntry(target string, src io.Reader) error {
 	return file.Close()
 }
 
+// artifactDiskFullHint 是解压落盘 ENOSPC 的统一可操作提示。
+//
+// 数据根可能来自显式 KORE_APP_DEPLOY_ROOT，也可能是内核注入的
+// KORE_PLUGIN_DATA/apps；两个来源都点名，运维才能直接定位要清理的分区。
+const artifactDiskFullHint = "请清理磁盘空间后重试（检查 KORE_APP_DEPLOY_ROOT 或 KORE_PLUGIN_DATA 所在分区）"
+
+// extractError 把解压阶段的错误映射为协议错误：
+//   - 磁盘满（ENOSPC，含 *os.PathError 等多级包装）是宿主资源耗尽 → E_INTERNAL +
+//     「磁盘空间不足」+ 可操作提示，并保留内核 errno 原文；
+//   - 其余（坏包 / 穿越条目 / 条目护栏）是调用方输入问题 → E_INVALID，文案原样透传。
+func extractError(err error) *pluginapi.Error {
+	if errors.Is(err, syscall.ENOSPC) {
+		return internalErr("磁盘空间不足（ENOSPC）：" + err.Error() + "；" + artifactDiskFullHint)
+	}
+	return invalid(err.Error())
+}
+
 // extractInto 把归档解到全新目录（先解到 staging，成功后 rename 到目标）。
 func extractInto(root, name, format string, data []byte) (dir string, files int, total int64, perr *pluginapi.Error) {
 	target := filepath.Join(root, name)
@@ -487,7 +505,7 @@ func extractInto(root, name, format string, data []byte) (dir string, files int,
 		return "", 0, 0, invalid("不支持的格式: " + format)
 	}
 	if err != nil {
-		return "", 0, 0, invalid(err.Error())
+		return "", 0, 0, extractError(err)
 	}
 	if files == 0 {
 		return "", 0, 0, invalid("包内没有可部署文件")
