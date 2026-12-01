@@ -116,7 +116,7 @@ func requireRealCgroupSupport(t *testing.T) realCgroupSupport {
 
 // realCgroupUnitName 生成唯一的瞬时 scope 名（scope 结束后 systemd 自动卸载）。
 func realCgroupUnitName(kind string) string {
-	return fmt.Sprintf("kore-appd-cgroup-%s-%d-%d", kind, os.Getpid(), time.Now().UnixNano())
+	return fmt.Sprintf("kore-fault-app-deploy-%s-%d-%d", kind, os.Getpid(), time.Now().UnixNano())
 }
 
 // writeRealCgroupWrapper 把 systemd-run 包成 docker CLI 替身入口：生产 DockerClient
@@ -155,7 +155,7 @@ wait "$hog_pid"
 hog_status=$?
 {
   echo "hog_status=$hog_status"
-  cat "/sys/fs/cgroup$cgroup_path/memory.events" 2>/dev/null
+  while IFS= read -r evline; do printf '%%s\n' "$evline"; done < "/sys/fs/cgroup$cgroup_path/memory.events" 2>/dev/null
 } >> '%s'
 exit "$hog_status"
 `, unit, evidence, realCgroupHogBytes, evidence, evidence)
